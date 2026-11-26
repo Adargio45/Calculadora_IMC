@@ -1,5 +1,7 @@
-import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.time.Period;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -10,11 +12,16 @@ import java.util.Scanner;
 
 public class calculadora_Imc {
 
+    private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
+    private static final DateTimeFormatter FORMATO_DATA =
+            DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
     // Registro imutável de cada avaliação
     public record AvaliacaoIMC(
-            LocalDateTime dataHora,
+            LocalDate dataNascimento,
+            LocalDate dataAvaliacao,
+            int idadeMeses,
             String sexo,
-            int idadeAnos,
             double peso,
             double altura,
             double imc,
@@ -22,119 +29,343 @@ public class calculadora_Imc {
             String ressalva
     ) {}
 
-    // Parâmetros oficiais da OMS (L, M, S) para cálculo do Escore-Z
+    // Parâmetros LMS da OMS
     private record ParametrosOMS(double L, double M, double S) {}
 
-    private static final Map<String, ParametrosOMS> TABELA_OMS_MENINOS = new HashMap<>();
-    private static final Map<String, ParametrosOMS> TABELA_OMS_MENINAS = new HashMap<>();
+    /*
+     * Tabelas mensais:
+     *
+     * 0 a 60 meses: padrão OMS 2006.
+     * 61 a 228 meses: referência OMS 2007.
+     *
+     * As tabelas começam vazias intencionalmente.
+     * Devem ser preenchidas com os dados oficiais da OMS.
+     */
 
-    static {
-        // Exemplos oficiais da OMS (idade em anos exatos -> L, M, S)
-        // Em um sistema completo, carrega-se de um arquivo CSV com todos os 240 meses
-        TABELA_OMS_MENINOS.put("3",  new ParametrosOMS(-0.1783, 15.5784, 0.08023));
-        TABELA_OMS_MENINOS.put("5",  new ParametrosOMS(-0.3387, 15.2641, 0.08390));
-        TABELA_OMS_MENINOS.put("10", new ParametrosOMS(-0.8858, 16.4433, 0.10591));
-        TABELA_OMS_MENINOS.put("15", new ParametrosOMS(-0.8712, 19.7744, 0.11971));
+    private static final Map<Integer, ParametrosOMS>
+            OMS_MENINOS_0_60 = new HashMap<>();
 
-        TABELA_OMS_MENINAS.put("3",  new ParametrosOMS(-0.1932, 15.3834, 0.08469));
-        TABELA_OMS_MENINAS.put("5",  new ParametrosOMS(-0.4426, 15.2441, 0.09131));
-        TABELA_OMS_MENINAS.put("10", new ParametrosOMS(-0.8654, 16.6111, 0.11666));
-        TABELA_OMS_MENINAS.put("15", new ParametrosOMS(-0.8229, 20.2116, 0.12872));
-    }
+    private static final Map<Integer, ParametrosOMS>
+            OMS_MENINAS_0_60 = new HashMap<>();
+
+    private static final Map<Integer, ParametrosOMS>
+            OMS_MENINOS_61_228 = new HashMap<>();
+
+    private static final Map<Integer, ParametrosOMS>
+            OMS_MENINAS_61_228 = new HashMap<>();
+
+    /*
+     * Preserve suas tabelas anuais originais:
+     *
+     * TABELA_OMS_MENINOS
+     * TABELA_OMS_MENINAS
+     *
+     * Elas podem continuar no projeto como referência histórica,
+     * mas não serão utilizadas no cálculo mensal.
+     */
 
     public static void main(String[] args) {
-        Locale ptBR = Locale.forLanguageTag("pt-BR");
-        Scanner scanner = new Scanner(System.in).useLocale(ptBR);
+
+        Scanner scanner = new Scanner(System.in).useLocale(PT_BR);
+
         List<AvaliacaoIMC> historico = new ArrayList<>();
 
-        System.out.print("Digite o sexo biológico (M/F): ");
-        String sexo = scanner.next().trim().toUpperCase();
+        try {
+            System.out.print("Digite o sexo biológico (M/F): ");
+            String sexo = scanner.nextLine().trim().toUpperCase();
 
-        System.out.print("Digite a idade em anos: ");
-        int idade = scanner.nextInt();
+            System.out.print("Digite a data de nascimento (dd/MM/yyyy): ");
+            LocalDate nascimento =
+                    LocalDate.parse(scanner.nextLine(), FORMATO_DATA);
 
-        System.out.print("Digite o peso em kg (ex: 14,5): ");
-        double peso = scanner.nextDouble();
+            System.out.print("Digite a data da avaliação (dd/MM/yyyy): ");
+            LocalDate dataAvaliacao =
+                    LocalDate.parse(scanner.nextLine(), FORMATO_DATA);
 
-        System.out.print("Digite a altura em metros (ex: 0,95): ");
-        double altura = scanner.nextDouble();
+            System.out.print("Digite o peso em kg (ex: 14,5): ");
+            double peso = scanner.nextDouble();
 
-        if (peso <= 0 || altura <= 0 || idade < 0 || (!sexo.equals("M") && !sexo.equals("F"))) {
-            System.out.println("Dados inválidos. Verifique os valores digitados.");
+            System.out.print("Digite a altura em metros (ex: 0,95): ");
+            double altura = scanner.nextDouble();
+
+            if (!sexo.equals("M") && !sexo.equals("F")) {
+                System.out.println("Sexo inválido. Utilize M ou F.");
+                return;
+            }
+
+            if (nascimento.isAfter(dataAvaliacao)) {
+                System.out.println(
+                        "A data de nascimento não pode ser posterior à avaliação."
+                );
+                return;
+            }
+
+            if (peso <= 0 || altura <= 0) {
+                System.out.println("Peso e altura devem ser maiores que zero.");
+                return;
+            }
+
+            AvaliacaoIMC avaliacao = gerarAvaliacao(
+                    nascimento,
+                    dataAvaliacao,
+                    sexo,
+                    peso,
+                    altura
+            );
+
+            historico.add(avaliacao);
+
+            exibirAvaliacao(avaliacao);
+
+            List<AvaliacaoIMC> historicoImutavel =
+                    Collections.unmodifiableList(historico);
+
+            System.out.println(
+                    "\nRegistros no histórico: " + historicoImutavel.size()
+            );
+
+        } catch (java.time.format.DateTimeParseException e) {
+            System.out.println(
+                    "Data inválida. Utilize o formato dd/MM/yyyy."
+            );
+        } catch (java.util.InputMismatchException e) {
+            System.out.println("Valor numérico inválido.");
+        } finally {
             scanner.close();
-            return;
         }
-
-        AvaliacaoIMC avaliacao = gerarAvaliacao(sexo, idade, peso, altura);
-        historico.add(avaliacao);
-
-        exibirAvaliacao(avaliacao, ptBR);
-
-        List<AvaliacaoIMC> historicoImutavel = Collections.unmodifiableList(historico);
-        System.out.println("\nRegistros salvos no histórico imutável: " + historicoImutavel.size());
-
-        scanner.close();
     }
 
-    private static AvaliacaoIMC gerarAvaliacao(String sexo, int idade, double peso, double altura) {
+    private static AvaliacaoIMC gerarAvaliacao(
+            LocalDate nascimento,
+            LocalDate dataAvaliacao,
+            String sexo,
+            double peso,
+            double altura
+    ) {
+
+        // Calcula os meses completos entre as duas datas
+        int idadeMeses = (int) ChronoUnit.MONTHS.between(
+                nascimento,
+                dataAvaliacao
+        );
+
         double imc = peso / (altura * altura);
+
         String classificacao;
         String ressalva;
 
-        if (idade < 20) {
-            classificacao = classificarCriancaAdolescente(imc, idade, sexo);
-            ressalva = "RESSALVA: Para crianças e adolescentes, o diagnóstico usa as curvas da OMS " +
-                    "(Escore-Z por idade e sexo) e NÃO os pontos de corte fixos de adultos.";
+        if (idadeMeses < 240) {
+
+            classificacao = classificarCriancaAdolescente(
+                    imc,
+                    idadeMeses,
+                    sexo
+            );
+
+            ressalva = "Classificação pediátrica baseada no IMC por idade "
+                    + "e sexo. Depende da disponibilidade dos parâmetros "
+                    + "oficiais da OMS.";
+
         } else {
+
             classificacao = classificarAdulto(imc);
-            ressalva = "Classificação baseada nos pontos de corte padrão da OMS para adultos.";
+
+            ressalva = "Classificação pelo IMC para adultos.";
         }
 
-        return new AvaliacaoIMC(LocalDateTime.now(), sexo, idade, peso, altura, imc, classificacao, ressalva);
+        return new AvaliacaoIMC(
+                nascimento,
+                dataAvaliacao,
+                idadeMeses,
+                sexo,
+                peso,
+                altura,
+                imc,
+                classificacao,
+                ressalva
+        );
     }
 
-    private static String classificarCriancaAdolescente(double imc, int idade, String sexo) {
-        Map<String, ParametrosOMS> tabela = sexo.equals("M") ? TABELA_OMS_MENINOS : TABELA_OMS_MENINAS;
-        ParametrosOMS p = tabela.get(String.valueOf(idade));
+    private static String classificarCriancaAdolescente(
+            double imc,
+            int idadeMeses,
+            String sexo
+    ) {
 
-        if (p == null) {
-            return "Idade não cadastrada na tabela de exemplo (use 3, 5, 10 ou 15 anos para testar)";
-        }
+        Map<Integer, ParametrosOMS> tabela;
 
-        // Fórmula oficial da OMS para calcular o Escore-Z: Z = ((IMC / M)^L - 1) / (L * S)
-        double escoreZ = (Math.pow(imc / p.M(), p.L()) - 1.0) / (p.L() * p.S());
+        // OMS 2006: nascimento até 60 meses
+        if (idadeMeses <= 60) {
 
-        // Classificação oficial do Ministério da Saúde / OMS
-        if (escoreZ < -3.0) return String.format("Magreza acentuada (Escore-Z: %.2f)", escoreZ);
-        if (escoreZ < -2.0) return String.format("Magreza / Abaixo do peso (Escore-Z: %.2f)", escoreZ);
-        if (escoreZ <= 1.0) return String.format("Peso adequado / Eutrofia (Escore-Z: %.2f)", escoreZ);
+            tabela = sexo.equals("M")
+                    ? OMS_MENINOS_0_60
+                    : OMS_MENINAS_0_60;
 
-        if (idade < 5) {
-            if (escoreZ <= 2.0) return String.format("Risco de sobrepeso (Escore-Z: %.2f)", escoreZ);
-            if (escoreZ <= 3.0) return String.format("Sobrepeso (Escore-Z: %.2f)", escoreZ);
-            return String.format("Obesidade (Escore-Z: %.2f)", escoreZ);
+            // OMS 2007: 61 até 228 meses
+        } else if (idadeMeses <= 228) {
+
+            tabela = sexo.equals("M")
+                    ? OMS_MENINOS_61_228
+                    : OMS_MENINAS_61_228;
+
         } else {
-            if (escoreZ <= 2.0) return String.format("Sobrepeso (Escore-Z: %.2f)", escoreZ);
-            if (escoreZ <= 3.0) return String.format("Obesidade (Escore-Z: %.2f)", escoreZ);
-            return String.format("Obesidade grave (Escore-Z: %.2f)", escoreZ);
+
+            return "Referência OMS não cadastrada para esta idade.";
         }
+
+        ParametrosOMS parametros = tabela.get(idadeMeses);
+
+        if (parametros == null) {
+            return "Parâmetros OMS não cadastrados para "
+                    + idadeMeses + " meses. "
+                    + "Não é possível calcular o Escore-Z com segurança.";
+        }
+
+        double escoreZ = calcularEscoreZ(imc, parametros);
+
+        if (!Double.isFinite(escoreZ)) {
+            return "Não foi possível calcular o Escore-Z.";
+        }
+
+        return classificarEscoreZ(escoreZ, idadeMeses);
+    }
+
+    // Fórmula LMS da OMS
+    private static double calcularEscoreZ(
+            double imc,
+            ParametrosOMS p
+    ) {
+
+        if (imc <= 0 || p.M() <= 0 || p.S() <= 0) {
+            throw new IllegalArgumentException(
+                    "Parâmetros inválidos para o cálculo LMS."
+            );
+        }
+
+        // Caso especial: quando L = 0
+        if (p.L() == 0.0) {
+            return Math.log(imc / p.M()) / p.S();
+        }
+
+        return (
+                Math.pow(imc / p.M(), p.L()) - 1.0
+        ) / (
+                p.L() * p.S()
+        );
+    }
+
+    private static String classificarEscoreZ(
+            double z,
+            int idadeMeses
+    ) {
+
+        if (z < -3.0) {
+            return String.format(
+                    PT_BR,
+                    "Magreza acentuada (Escore-Z: %.2f)", z
+            );
+        }
+
+        if (z < -2.0) {
+            return String.format(
+                    PT_BR,
+                    "Magreza (Escore-Z: %.2f)", z
+            );
+        }
+
+        // Referência para menores de 5 anos
+        if (idadeMeses <= 60) {
+
+            if (z <= 1.0) {
+                return String.format(
+                        PT_BR,
+                        "Eutrofia (Escore-Z: %.2f)", z
+                );
+            }
+
+            if (z <= 2.0) {
+                return String.format(
+                        PT_BR,
+                        "Risco de sobrepeso (Escore-Z: %.2f)", z
+                );
+            }
+
+            if (z <= 3.0) {
+                return String.format(
+                        PT_BR,
+                        "Sobrepeso (Escore-Z: %.2f)", z
+                );
+            }
+
+            return String.format(
+                    PT_BR,
+                    "Obesidade (Escore-Z: %.2f)", z
+            );
+        }
+
+        // Referência para 5 a 19 anos
+        if (z <= 1.0) {
+            return String.format(
+                    PT_BR,
+                    "Eutrofia (Escore-Z: %.2f)", z
+            );
+        }
+
+        if (z <= 2.0) {
+            return String.format(
+                    PT_BR,
+                    "Sobrepeso (Escore-Z: %.2f)", z
+            );
+        }
+
+        return String.format(
+                PT_BR,
+                "Obesidade (Escore-Z: %.2f)", z
+        );
     }
 
     private static String classificarAdulto(double imc) {
+
         if (imc < 18.5) return "Abaixo do peso";
         if (imc < 25.0) return "Peso normal";
         if (imc < 30.0) return "Sobrepeso";
         if (imc < 35.0) return "Obesidade grau I";
         if (imc < 40.0) return "Obesidade grau II";
+
         return "Obesidade grau III";
     }
 
-    private static void exibirAvaliacao(AvaliacaoIMC av, Locale locale) {
-        DateTimeFormatter fmt = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    private static void exibirAvaliacao(AvaliacaoIMC av) {
+
+        Period idade = Period.between(
+                av.dataNascimento(),
+                av.dataAvaliacao()
+        );
+
         System.out.println("\n--- RESULTADO DA AVALIAÇÃO ---");
-        System.out.println("Data/Hora: " + av.dataHora().format(fmt));
-        System.out.println(String.format(locale, "Seu IMC é: %.2f", av.imc()));
+
+        System.out.println(
+                "Nascimento: " + av.dataNascimento().format(FORMATO_DATA)
+        );
+
+        System.out.println(
+                "Data da avaliação: "
+                        + av.dataAvaliacao().format(FORMATO_DATA)
+        );
+
+        System.out.println(
+                "Idade: " + idade.getYears() + " anos e "
+                        + idade.getMonths() + " meses"
+        );
+
+        System.out.printf(
+                PT_BR,
+                "IMC: %.2f%n",
+                av.imc()
+        );
+
         System.out.println("Classificação: " + av.classificacao());
+
         System.out.println("Observação: " + av.ressalva());
     }
 }
